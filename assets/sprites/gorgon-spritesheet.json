@@ -1,0 +1,30 @@
+{
+  "image": "gorgon-spritesheet.png",
+  "cell_w": 280,
+  "cell_h": 280,
+  "cols": 4,
+  "rows": 2,
+  "anchor": {
+    "x": 140,
+    "y": 276
+  },
+  "anchor_mode": "bottom",
+  "animations": {
+    "idle": {
+      "row": 0,
+      "from": 0,
+      "to": 3,
+      "fps": 4,
+      "loop": true
+    },
+    "action": {
+      "row": 1,
+      "from": 0,
+      "to": 3,
+      "fps": 6,
+      "loop": true
+    }
+  },
+  "palette_id": "maximus_dark_roman_v1",
+  "scale": 1
+}

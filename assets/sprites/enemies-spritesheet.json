@@ -1,0 +1,226 @@
+{
+  "image": "enemies-spritesheet.png",
+  "cell_w": 256,
+  "cell_h": 256,
+  "cols": 6,
+  "rows": 10,
+  "anchor": {
+    "x": 128,
+    "y": 252
+  },
+  "anchor_mode": "bottom",
+  "animations": {
+    "skel_walk": {
+      "row": 0,
+      "from": 0,
+      "to": 2,
+      "fps": 6,
+      "loop": true
+    },
+    "imp_walk": {
+      "row": 1,
+      "from": 0,
+      "to": 2,
+      "fps": 6,
+      "loop": true
+    },
+    "cult_walk": {
+      "row": 2,
+      "from": 0,
+      "to": 2,
+      "fps": 6,
+      "loop": true
+    },
+    "archer_walk": {
+      "row": 3,
+      "from": 0,
+      "to": 2,
+      "fps": 6,
+      "loop": true
+    },
+    "bomber_walk": {
+      "row": 4,
+      "from": 0,
+      "to": 2,
+      "fps": 6,
+      "loop": true
+    },
+    "guard_walk": {
+      "row": 5,
+      "from": 0,
+      "to": 2,
+      "fps": 6,
+      "loop": true
+    },
+    "harpy_walk": {
+      "row": 6,
+      "from": 0,
+      "to": 2,
+      "fps": 6,
+      "loop": true
+    },
+    "wraith_walk": {
+      "row": 7,
+      "from": 0,
+      "to": 2,
+      "fps": 6,
+      "loop": true
+    },
+    "lamia_walk": {
+      "row": 8,
+      "from": 0,
+      "to": 2,
+      "fps": 6,
+      "loop": true
+    },
+    "sentinel_walk": {
+      "row": 9,
+      "from": 0,
+      "to": 2,
+      "fps": 6,
+      "loop": true
+    },
+    "skel_attack": {
+      "row": 0,
+      "from": 3,
+      "to": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "imp_attack": {
+      "row": 1,
+      "from": 3,
+      "to": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "cult_attack": {
+      "row": 2,
+      "from": 3,
+      "to": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "archer_attack": {
+      "row": 3,
+      "from": 3,
+      "to": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "bomber_attack": {
+      "row": 4,
+      "from": 3,
+      "to": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "guard_attack": {
+      "row": 5,
+      "from": 3,
+      "to": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "harpy_attack": {
+      "row": 6,
+      "from": 3,
+      "to": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "wraith_attack": {
+      "row": 7,
+      "from": 3,
+      "to": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "lamia_attack": {
+      "row": 8,
+      "from": 3,
+      "to": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "sentinel_attack": {
+      "row": 9,
+      "from": 3,
+      "to": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "skel_death": {
+      "row": 0,
+      "from": 5,
+      "to": 5,
+      "fps": 1,
+      "loop": false
+    },
+    "imp_death": {
+      "row": 1,
+      "from": 5,
+      "to": 5,
+      "fps": 1,
+      "loop": false
+    },
+    "cult_death": {
+      "row": 2,
+      "from": 5,
+      "to": 5,
+      "fps": 1,
+      "loop": false
+    },
+    "archer_death": {
+      "row": 3,
+      "from": 5,
+      "to": 5,
+      "fps": 1,
+      "loop": false
+    },
+    "bomber_death": {
+      "row": 4,
+      "from": 5,
+      "to": 5,
+      "fps": 1,
+      "loop": false
+    },
+    "guard_death": {
+      "row": 5,
+      "from": 5,
+      "to": 5,
+      "fps": 1,
+      "loop": false
+    },
+    "harpy_death": {
+      "row": 6,
+      "from": 5,
+      "to": 5,
+      "fps": 1,
+      "loop": false
+    },
+    "wraith_death": {
+      "row": 7,
+      "from": 5,
+      "to": 5,
+      "fps": 1,
+      "loop": false
+    },
+    "lamia_death": {
+      "row": 8,
+      "from": 5,
+      "to": 5,
+      "fps": 1,
+      "loop": false
+    },
+    "sentinel_death": {
+      "row": 9,
+      "from": 5,
+      "to": 5,
+      "fps": 1,
+      "loop": false
+    }
+  },
+  "palette_id": "maximus_dark_roman_v1",
+  "scale": 1
+}

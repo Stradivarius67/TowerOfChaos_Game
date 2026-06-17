@@ -1,0 +1,23 @@
+{
+  "image": "vfx-atlas.png",
+  "cell_w": 256,
+  "cell_h": 204,
+  "cols": 6,
+  "rows": 5,
+  "anchor": {
+    "x": 128,
+    "y": 102
+  },
+  "anchor_mode": "center",
+  "animations": {
+    "slash": {
+      "row": 0,
+      "from": 0,
+      "to": 5,
+      "fps": 21,
+      "loop": false
+    }
+  },
+  "palette_id": "maximus_dark_roman_v1",
+  "scale": 1
+}

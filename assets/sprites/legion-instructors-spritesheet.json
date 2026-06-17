@@ -1,0 +1,23 @@
+{
+  "image": "legion-instructors-spritesheet.png",
+  "cell_w": 512,
+  "cell_h": 512,
+  "cols": 4,
+  "rows": 1,
+  "anchor": {
+    "x": 256,
+    "y": 508
+  },
+  "anchor_mode": "bottom",
+  "animations": {
+    "idle": {
+      "row": 0,
+      "from": 0,
+      "to": 3,
+      "fps": 2,
+      "loop": true
+    }
+  },
+  "palette_id": "maximus_dark_roman_v1",
+  "scale": 1
+}

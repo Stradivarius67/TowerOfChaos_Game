@@ -1,0 +1,23 @@
+{
+  "image": "spell-bolt-spritesheet.png",
+  "cell_w": 256,
+  "cell_h": 256,
+  "cols": 6,
+  "rows": 1,
+  "anchor": {
+    "x": 128,
+    "y": 128
+  },
+  "anchor_mode": "center",
+  "animations": {
+    "spell_bolt": {
+      "row": 0,
+      "from": 0,
+      "to": 5,
+      "fps": 16,
+      "loop": true
+    }
+  },
+  "palette_id": "maximus_dark_roman_v1",
+  "scale": 1
+}

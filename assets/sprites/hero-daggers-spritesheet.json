@@ -1,0 +1,79 @@
+{
+  "image": "hero-daggers-spritesheet.png",
+  "cell_w": 256,
+  "cell_h": 256,
+  "cols": 8,
+  "rows": 8,
+  "anchor": {
+    "x": 128,
+    "y": 252
+  },
+  "anchor_mode": "bottom",
+  "animations": {
+    "idle": {
+      "row": 0,
+      "from": 0,
+      "to": 5,
+      "fps": 6,
+      "loop": true
+    },
+    "run": {
+      "row": 1,
+      "from": 0,
+      "to": 5,
+      "fps": 13,
+      "loop": true
+    },
+    "rise": {
+      "row": 2,
+      "from": 0,
+      "to": 2,
+      "fps": 12,
+      "loop": false
+    },
+    "fall": {
+      "row": 2,
+      "from": 3,
+      "to": 4,
+      "fps": 8,
+      "loop": false
+    },
+    "attack": {
+      "row": 3,
+      "from": 0,
+      "to": 5,
+      "fps": 21,
+      "loop": false
+    },
+    "cast": {
+      "row": 4,
+      "from": 0,
+      "to": 6,
+      "fps": 22,
+      "loop": false
+    },
+    "roll": {
+      "row": 5,
+      "from": 0,
+      "to": 6,
+      "fps": 24,
+      "loop": false
+    },
+    "double_jump": {
+      "row": 6,
+      "from": 0,
+      "to": 6,
+      "fps": 18,
+      "loop": false
+    },
+    "air_dash": {
+      "row": 7,
+      "from": 0,
+      "to": 6,
+      "fps": 24,
+      "loop": false
+    }
+  },
+  "palette_id": "maximus_dark_roman_v1",
+  "scale": 1
+}

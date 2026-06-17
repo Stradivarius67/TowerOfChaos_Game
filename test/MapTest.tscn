@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://b3cmbtmaptest01"]
+
+[ext_resource type="Script" path="res://test/MapTest.gd" id="1_map"]
+
+[node name="MapTest" type="Node2D"]
+script = ExtResource("1_map")

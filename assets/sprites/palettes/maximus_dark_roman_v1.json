@@ -1,0 +1,21 @@
+{
+  "id": "maximus_dark_roman_v1",
+  "lighting": "top_left",
+  "outline_px": 1,
+  "colors": {
+    "outline": "#120d14",
+    "shadow": "#000000",
+    "iron": "#a4abba",
+    "iron_dark": "#52586f",
+    "gold": "#cf9d40",
+    "bronze": "#ab7738",
+    "cape": "#741c2a",
+    "cape_dark": "#3e131c",
+    "skin": "#dca97a",
+    "bone": "#d5cdab",
+    "bone_dark": "#82765b",
+    "venom": "#5fdc54",
+    "magic_blue": "#5dd2ff",
+    "magic_core": "#daf8ff"
+  }
+}
