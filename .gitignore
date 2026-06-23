@@ -13,3 +13,6 @@ Thumbs.db
 
 # Снимки ScreenshotTest/SceneShot (пишутся в корень репозитория-родителя)
 /../shot_*.png
+
+# Локальные бэкапы-дубликаты очищенных листов (оригинал хранит git-история)
+/assets/source/sheet-backups/

@@ -15,6 +15,8 @@ var anims: Dictionary = {} # имя -> {row:int, frames:Array[int], fps:float, l
 var anchor := Vector2.ZERO
 var current := ""
 var anim_time := 0.0
+var _applied_col := -1 # кэш последней показанной ячейки — пропускаем лишний пересчёт кадра
+var _applied_row := -1
 var bottom_anchor := true
 var play_dur := 0.0 # >0 — растянуть все кадры ровно на эту длительность (боевые действия)
 
@@ -38,6 +40,8 @@ func play(anim_name: String, restart: bool = false, dur: float = 0.0) -> void:
 	current = anim_name
 	anim_time = 0.0
 	play_dur = dur
+	_applied_col = -1 # смена состояния — форсируем применение нового кадра
+	_applied_row = -1
 	_apply()
 
 func is_finished() -> bool:
@@ -71,7 +75,15 @@ func _apply() -> void:
 		var fps := float(a.get("fps", 8))
 		var step := int(anim_time * fps)
 		idx = step % frames.size() if bool(a.get("loop", true)) else mini(step, frames.size() - 1)
-	var rect := _cell_rect(int(frames[idx]), int(a["row"]))
+	# кадр не сменился — регион/масштаб/якорь уже верны; пропускаем пересчёт и
+	# лишнюю перезапись region_rect (она зря дёргает перерисовку каждый кадр)
+	var col := int(frames[idx])
+	var row := int(a["row"])
+	if col == _applied_col and row == _applied_row:
+		return
+	_applied_col = col
+	_applied_row = row
+	var rect := _cell_rect(col, row)
 	region_rect = rect
 	var s := target_h / rect.size.y
 	scale = Vector2(s, s)

@@ -122,16 +122,18 @@ static func _floor_spot(grid: Array, w: int, room: Dictionary, guess_x: int) -> 
 # а не угадываться по индексу биома: иначе в режиме истории «Внутренний двор»
 # (biome 12) валидируется как поздний ярус с двойным прыжком, которого у героя
 # ещё нет, и платформы оказываются слишком высокими для одиночного прыжка.
+# difficulty 0..1 — прогресс похода: задаёт ВОЗРАСТАЮЩУЮ плотность врагов
+# (старт редкий, дальше гуще). По умолчанию 0.4 — для смоук-тестов/прямых вызовов.
 static func generate(seed_value: int, biome: int = 0, arena: bool = false, boss_kind: String = "",
-		can_double: bool = false, can_dash: bool = false) -> Dictionary:
+		can_double: bool = false, can_dash: bool = false, difficulty: float = 0.4) -> Dictionary:
 	if arena:
 		return _generate_arena(biome, boss_kind)
 	# перегенерация, пока уровень не пройдёт проверку достижимости
 	for attempt in range(16):
-		var level := _generate_level(seed_value + attempt * 7919, biome)
+		var level := _generate_level(seed_value + attempt * 7919, biome, difficulty)
 		if _validate(level, can_double, can_dash):
 			return level
-	return _generate_level(seed_value, biome)
+	return _generate_level(seed_value, biome, difficulty)
 
 # Проверка проходимости BFS-ом по модели прыжка. Вертикальный охват жёстко
 # привязан к способностям героя: одиночный прыжок поднимает ~153px ≈ 4.7 тайла,
@@ -286,7 +288,7 @@ static func _layout_vertical(rng: RandomNumberGenerator, grid: Array, w: int, h:
 		prev = room
 		y = ry - rng.randi_range(2, 4)
 
-static func _generate_level(seed_value: int, biome: int) -> Dictionary:
+static func _generate_level(seed_value: int, biome: int, difficulty: float = 0.4) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	# три стиля раскладки — уровни заметно различаются между собой
@@ -375,15 +377,29 @@ static func _generate_level(seed_value: int, biome: int) -> Dictionary:
 
 	var enemies: Array[Dictionary] = []
 	var pool: Array = biome_data(biome)["enemy_pool"]
+	# ВОЗРАСТАЮЩАЯ прогрессия: базовая плотность растёт с difficulty (0..1)
+	var dens := 1 + int(round(difficulty * 3.0))
 	for i in range(1, rooms.size()):
 		var room: Dictionary = rooms[i]
-		var count := 1 + rng.randi_range(0, 1 + mini(biome, 1)) + (1 if int(room["w"]) > 18 else 0)
+		# на старте часть комнат пустые — «дыхание», без кучи врагов сразу
+		if difficulty < 0.25 and rng.randf() < 0.45:
+			continue
+		var count := dens + rng.randi_range(0, 1) + (1 if int(room["w"]) > 18 and difficulty > 0.35 else 0)
 		for j in range(count):
-			var spot := _floor_spot(grid, w, room, int(room["x"]) + rng.randi_range(2, int(room["w"]) - 3))
+			# равномерно по ширине комнаты + джиттер — враги не сваливаются в кучу
+			var frac := (float(j) + 0.5) / float(count)
+			var tx := int(room["x"]) + 2 + int(frac * float(int(room["w"]) - 4)) + rng.randi_range(-1, 1)
+			var spot := _floor_spot(grid, w, room, tx)
 			if room == last and abs(spot.x - exit.x) < 96:
 				continue
 			enemies.append({ "type": pool[rng.randi_range(0, pool.size() - 1)], "position": spot, "elite": false, "biome": biome })
-	if rooms.size() > 4:
+	# не оставлять уровень совсем пустым (на старте при редкой плотности)
+	if enemies.is_empty() and rooms.size() > 1 and not pool.is_empty():
+		var fr: Dictionary = rooms[rooms.size() - 1]
+		enemies.append({ "type": pool[0], "biome": biome, "elite": false,
+			"position": _floor_spot(grid, w, fr, int(fr["x"]) + int(fr["w"] / 2)) })
+	# элиты — только во 2-й половине похода (ранние ярусы без них)
+	if rooms.size() > 4 and difficulty > 0.3:
 		for idx in [int(rooms.size() * 0.45), rooms.size() - 2]:
 			var room: Dictionary = rooms[idx]
 			var spot := _floor_spot(grid, w, room, int(room["x"]) + int(room["w"] / 2))

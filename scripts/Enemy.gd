@@ -2,12 +2,14 @@ extends CharacterBody2D
 class_name TowerEnemy
 
 const GRAVITY := 1800.0
+const FLYERS := ["imp", "bomber", "harpy", "wraith", "sentinel"] # парят, не падают на пол
 const SpriteDB = preload("res://scripts/SpriteDB.gd")
 const SheetAnim = preload("res://scripts/SheetAnim.gd")
 const Settings = preload("res://scripts/Settings.gd")
 const Sfx = preload("res://scripts/Sfx.gd")
 
 var enemy_type := "skel"
+var is_flyer := false
 var biome := 0
 var elite := false
 var hp := 36
@@ -40,6 +42,7 @@ var sprite: SheetAnim
 
 func setup(kind: String, target: Node2D, stage_biome: int = 0, is_elite: bool = false) -> void:
 	enemy_type = kind
+	is_flyer = kind in FLYERS
 	player = target
 	biome = stage_biome
 	elite = is_elite
@@ -435,7 +438,7 @@ func _telegraph_color() -> Color:
 	return base_tint.lerp(Color(2.6, 1.6, 0.5), 0.45 + 0.45 * sin(p * 20.0))
 
 func fly() -> bool:
-	return enemy_type in ["imp", "bomber", "harpy", "wraith", "sentinel"]
+	return is_flyer
 
 func body_rect() -> Rect2:
 	return Rect2(global_position.x - 18, global_position.y - 52, 36, 54)

@@ -5,6 +5,7 @@ const LevelGenerator = preload("res://scripts/LevelGenerator.gd")
 const TextureLoader = preload("res://scripts/TextureLoader.gd")
 # Вся графика тайлов/пропсов описана в манифесте TileDB (см. godot/TILES.md).
 const TileDB = preload("res://scripts/TileDB.gd")
+const GRADE_SHADER = preload("res://assets/shaders/world_grade.gdshader")
 const TILE := 32
 const TILE_EMPTY := LevelGenerator.TILE_EMPTY
 const TILE_SOLID := LevelGenerator.TILE_SOLID
@@ -18,14 +19,83 @@ var platform_body: StaticBody2D
 var tiles_tex: Texture2D
 var background_tex: Texture2D
 
+# Рантайм-связка стиля (A): палитра-грейд тайлов + реальный свет факелов.
+static var _light_tex: Texture2D
+var _grade_mat: ShaderMaterial
+var torch_lights: Array = [] # PointLight2D у свечей/факелов
+var _flicker_t := 0.0
+
 func setup(data: Dictionary) -> void:
 	level = data
 	_ensure_tiles()
+	_apply_grade(int(level.get("biome", 0)))
 	background_tex = null
 	var bg_path := str(level.get("background_path", ""))
 	if bg_path != "":
 		background_tex = TextureLoader.load_image_texture(bg_path)
+	_build_lights()
 	queue_redraw()
+
+# Палитра-грейд тайлов: шейдер-материал на самом LevelView, рампа из TileDB.
+func _apply_grade(biome_id: int) -> void:
+	if _grade_mat == null:
+		_grade_mat = ShaderMaterial.new()
+		_grade_mat.shader = GRADE_SHADER
+		material = _grade_mat
+	var ramp := TileDB.grade_ramp(biome_id)
+	_grade_mat.set_shader_parameter("shadow_color", Vector3(ramp["shadow"].r, ramp["shadow"].g, ramp["shadow"].b))
+	_grade_mat.set_shader_parameter("mid_color", Vector3(ramp["mid"].r, ramp["mid"].g, ramp["mid"].b))
+	_grade_mat.set_shader_parameter("high_color", Vector3(ramp["high"].r, ramp["high"].g, ramp["high"].b))
+	_grade_mat.set_shader_parameter("grade_strength", TileDB.grade_strength(biome_id))
+
+# Реальный свет факелов/свечей (PointLight2D) вместо рисованного glow-кружка.
+func _build_lights() -> void:
+	for l in torch_lights:
+		if is_instance_valid(l):
+			l.queue_free()
+	torch_lights.clear()
+	var tex := _light_texture()
+	for candle in level.get("candles", []):
+		var l := PointLight2D.new()
+		l.texture = tex
+		l.color = Color(1.0, 0.72, 0.42) # тёплый факел
+		l.energy = 1.15
+		l.texture_scale = 1.7
+		l.blend_mode = Light2D.BLEND_MODE_ADD
+		l.position = candle + Vector2(0, -22)
+		l.set_meta("base_energy", 1.15)
+		l.set_meta("phase", randf() * TAU)
+		add_child(l)
+		torch_lights.append(l)
+
+# Радиальная мягкая текстура света (общая, без PNG-ассета).
+static func _light_texture() -> Texture2D:
+	if _light_tex == null:
+		var grad := Gradient.new()
+		grad.set_color(0, Color(1, 1, 1, 1))
+		grad.set_color(1, Color(1, 1, 1, 0))
+		grad.offsets = PackedFloat32Array([0.0, 1.0])
+		var t := GradientTexture2D.new()
+		t.gradient = grad
+		t.fill = GradientTexture2D.FILL_RADIAL
+		t.fill_from = Vector2(0.5, 0.5)
+		t.fill_to = Vector2(1.0, 0.5)
+		t.width = 256
+		t.height = 256
+		_light_tex = t
+	return _light_tex
+
+func _process(delta: float) -> void:
+	# лёгкое мерцание факелов — жизнь без дёрганья
+	if torch_lights.is_empty():
+		return
+	_flicker_t += delta
+	for l in torch_lights:
+		if not is_instance_valid(l):
+			continue
+		var base: float = float(l.get_meta("base_energy", 1.15))
+		var ph: float = float(l.get_meta("phase", 0.0))
+		l.energy = base * (0.86 + 0.14 * sin(_flicker_t * 6.0 + ph))
 
 func _ready() -> void:
 	_ensure_tiles()
@@ -99,54 +169,48 @@ func _draw() -> void:
 	if background_tex:
 		draw_texture_rect(background_tex, Rect2(0, 0, w_px, h_px), false, Color(1, 1, 1, 0.92))
 		draw_rect(Rect2(0, 0, w_px, h_px), Color(1.0, 0.82, 0.46, 0.08))
-	else:
-		draw_rect(Rect2(0, 0, w_px, h_px), inner)
-		for y_bg in range(0, int(level["h"]), 4):
-			var band_col := inner.lerp(edge, 0.12 if y_bg % 8 == 0 else 0.06)
-			draw_rect(Rect2(0, y_bg * TILE, w_px, TILE * 4), Color(band_col.r, band_col.g, band_col.b, 0.2))
-		if biome_id == 11:
-			_draw_outskirts_backdrop(w_px, h_px)
-		elif biome_id == 12:
-			_draw_courtyard_backdrop(w_px, h_px)
+	# иначе фон (небо + parallax-силуэты) рисует ParallaxBackdrop позади мира (B.7);
+	# пустые клетки прозрачны, чтобы он просвечивал. _draw_*_backdrop больше не зовём.
 
 	for y in range(level["h"]):
 		for x in range(level["w"]):
 			var tile := _tile_at(x, y)
 			var r := Rect2(x * TILE, y * TILE, TILE, TILE)
 			if tile == TILE_EMPTY:
-				if tiles_tex and _hash(x, y, 41) % 34 == 0:
-					_draw_tile_region(TileDB.prop_region("decor", x, y, biome_id), r.grow(18), TileDB.tint(biome_id, 0.18))
+				# декор только ПРИМЫКАЯ к стене/полу (не висит хаотично в пустоте)
+				var near_wall := _tile_at(x, y + 1) == TILE_SOLID or _tile_at(x - 1, y) == TILE_SOLID or _tile_at(x + 1, y) == TILE_SOLID
+				if tiles_tex and near_wall and _hash(x, y, 41) % 12 == 0:
+					_draw_tile_region(TileDB.prop_region("decor", x, y, biome_id), r.grow(18), Color(1, 1, 1, 0.2))
 				elif _hash(x, y, 43) % 9 == 0:
 					draw_line(r.position + Vector2(0, TILE - 1), r.position + Vector2(TILE, TILE - 1),
 						Color(edge.r, edge.g, edge.b, 0.08), 1)
 			elif tile == TILE_SOLID:
 				var open_up := _tile_at(x, y - 1) != TILE_SOLID
-				_draw_tile_region(TileDB.wall_region(biome_id, x, y, open_up), r, TileDB.tint(biome_id, 0.96))
+				_draw_tile_region(TileDB.wall_region(biome_id, x, y, open_up), r, Color(1, 1, 1, 0.96))
 				if _tile_at(x, y - 1) == TILE_EMPTY:
 					_draw_tile_region(TileDB.prop_region("wall_trim", x, y, biome_id), Rect2(r.position.x, r.position.y - 5, TILE, 12),
-						TileDB.tint(biome_id, 1.0))
+						Color(1, 1, 1, 1.0))
 				if open_up:
 					draw_line(r.position + Vector2(1, 1), r.position + Vector2(TILE - 1, 1),
 						Color(1, 0.92, 0.72, 0.18), 2)
 			elif tile == TILE_PLATFORM:
 				_draw_tile_region(TileDB.platform_region(biome_id, x, y), Rect2(r.position.x, r.position.y - 6, TILE, 20),
-					TileDB.tint(biome_id, 0.98))
+					Color(1, 1, 1, 0.98))
 				draw_line(r.position + Vector2(0, 1), r.position + Vector2(TILE, 1),
 					Color(1, 0.95, 0.78, 0.18), 1)
 			elif tile == TILE_FAKE:
 				# секретная фейк-стена: выглядит как обычная стена (неотличима),
 				# но проходима насквозь — игрок обнаруживает проход телом
 				var open_up_f := _tile_at(x, y - 1) != TILE_SOLID and _tile_at(x, y - 1) != TILE_FAKE
-				_draw_tile_region(TileDB.wall_region(biome_id, x, y, open_up_f), r, TileDB.tint(biome_id, 0.96))
+				_draw_tile_region(TileDB.wall_region(biome_id, x, y, open_up_f), r, Color(1, 1, 1, 0.96))
 			elif tile == TILE_SPIKE:
 				_draw_tile_region(TileDB.prop_region("spike", x, y, biome_id), r.grow_individual(0, -2, 0, 2),
-					TileDB.tint(biome_id, 0.95))
+					Color(1, 1, 1, 0.95))
 
-	for candle in level["candles"]:
+	for candle in level.get("candles", []):
 		var candle_rect := Rect2(candle.x - 16, candle.y - 30, 32, 34)
 		_draw_tile_region(TileDB.prop_region("torch", int(candle.x), int(candle.y), biome_id), candle_rect)
-		draw_circle(candle + Vector2(0, -19), 16, Color(1.0, 0.55, 0.16, 0.1))
-		draw_circle(candle + Vector2(0, -21), 6, Color(1.0, 0.72, 0.22, 0.32))
+		# свечение даёт реальный PointLight2D (_build_lights), рисованный glow убран
 	# портал рисует узел Portal — здесь не дублируем
 
 func _draw_courtyard_backdrop(w_px: int, h_px: int) -> void:

@@ -64,9 +64,28 @@ var weapon_id := "gladius" # оружие ближнего боя (WeaponDB)
 # усиления оружия в конце уровня: weapon_id -> { dmg_mul, dur_mul, reach_add }.
 # Привязаны к КОНКРЕТНОМУ оружию: заточил гладиус — копьё не усилится.
 var weapon_mods: Dictionary = {}
+var _weapon_cache: Dictionary = {} # кэш эффективных характеристик weapon()
+var _weapon_cache_key := ""        # weapon_id, по которому собран кэш ("" — инвалидирован)
 var spell_id := "bolt"     # активное заклинание (SpellDB)
 var known_spells: Array = ["bolt"] # открытые заклинания, переключаются [Q]
 var attack_dur := 0.28     # длительность взмаха текущего оружия
+
+# --- мувсеты оружия (см. WeaponDB.style) ------------------------------------
+# Ближний бой работает «активным окном»: хитбокс живёт часть взмаха, а Main бьёт
+# по нему с дедупликацией попаданий (attack_id+pulse). begin_attack считает
+# параметры конкретного взмаха один раз, attack_rect/weapon_damage их читают.
+var attack_id := 0          # № взмаха — Main по нему дедуплицирует попадания
+var combo_step := 0         # серия гладиуса: 1→2→3(добивание)→1
+var combo_t := 0.0          # окно продолжения серии
+var charge_t := 0.0         # накопленный заряд двуручника
+var charging := false       # идёт зарядка (зажат [J])
+var _atk_style := "combo"   # стиль текущего взмаха
+var _atk_reach := 0.0       # хитбокс/множители ЭТОГО взмаха
+var _atk_height := 0.0
+var _atk_dmg_mul := 1.0
+var _atk_kb_mul := 1.0
+var _atk_lunge := 0.0       # горизонтальный выпад в начале взмаха
+var _atk_finisher := false  # этот взмах — добивание серии (для VFX)
 
 var run_anim := false  # гистерезис бег/покой — без мерцания на границе скорости
 var air_anim := "fall" # гистерезис подъём/падение на пике прыжка
@@ -108,6 +127,10 @@ func _physics_process(delta: float) -> void:
 		dash_cd -= delta
 	if double_jump_t > 0:
 		double_jump_t -= delta
+	if combo_t > 0:
+		combo_t -= delta
+		if combo_t <= 0:
+			combo_step = 0 # серия гладиуса прервана паузой
 
 	if cast_t > 0:
 		cast_t -= delta
@@ -128,6 +151,7 @@ func _physics_process(delta: float) -> void:
 	if petrify_t > 0:
 		petrify_t -= delta
 		attack_started = false
+		charging = false
 		velocity.x = 0
 		velocity.y = min(MAX_FALL, velocity.y + GRAVITY * delta)
 		move_and_slide()
@@ -160,6 +184,7 @@ func _physics_process(delta: float) -> void:
 
 	if Input.is_action_just_pressed("dash") and dash_cd <= 0 and dash_t <= 0 and (is_on_floor() or (air_dash and not used_air_dash)):
 		dash_air_anim = not is_on_floor()
+		charging = false # рывок сбивает заряд двуручника
 		dash_t = 0.22
 		dash_cd = 0.5
 		dash_dir = int(move) if move != 0 else facing
@@ -177,7 +202,7 @@ func _physics_process(delta: float) -> void:
 			_dash_ghost_t = 0.045
 			_spawn_dash_ghost()
 	else:
-		velocity.x = move * SPEED * spd_mul
+		velocity.x = move * SPEED * spd_mul * (0.55 if charging else 1.0) # заряд сковывает шаг
 		velocity.y = min(MAX_FALL, velocity.y + GRAVITY * delta)
 		if velocity.y < -240 and not Input.is_action_pressed("jump"):
 			velocity.y = -240
@@ -211,13 +236,15 @@ func _physics_process(delta: float) -> void:
 			jump_buffer = 0
 			_double_jump_puff() # частицы взмаха крыльев
 
-	if Input.is_action_just_pressed("attack") and attack_t <= 0 and cast_t <= 0:
-		attack_dur = float(weapon()["dur"])
-		attack_t = attack_dur
-		attack_started = true
-		# удар вниз (pogo): в воздухе с зажатым [S] — хитбокс уходит под героя
-		down_attack = not is_on_floor() and Input.is_action_pressed("move_down")
-		Sfx.play("swing")
+	# ближний бой: нажатие бьёт (двуручник копит заряд), отпускание выпускает заряд
+	if Input.is_action_just_pressed("attack"):
+		_attack_pressed()
+	elif Input.is_action_just_released("attack") and charging:
+		_release_charge()
+	if charging:
+		charge_t += delta
+		if charge_t >= _charge_time(): # авто-выпуск на максимуме заряда
+			_release_charge()
 
 	# колдовство активным заклинанием (SpellDB)
 	var spell := SpellDB.get_spell(spell_id)
@@ -238,6 +265,10 @@ func _physics_process(delta: float) -> void:
 		flasks -= 1
 		hp = min(max_hp, hp + 45)
 		stats_changed.emit()
+
+	# выпад копья / шаг добивания: толкаем героя вперёд в начале взмаха
+	if attack_t > 0.0 and _atk_lunge > 0.0 and attack_t > attack_dur * 0.55:
+		velocity.x = facing * _atk_lunge
 
 	move_and_slide()
 	_update_sprite(delta)
@@ -278,6 +309,9 @@ func _update_sprite(_delta: float) -> void:
 	sprite.rotation = dash_dir * 0.1 if dash_t > 0 else 0.0
 	if inv_t > 0 and int(anim_t * 18) % 2 == 0:
 		sprite.modulate = Color(1, 1, 1, 0.45)
+	elif charging:
+		var ch := clampf(charge_t / _charge_time(), 0.0, 1.0) # телеграф нарастающего заряда
+		sprite.modulate = Color(1.0 + ch * 0.8, 0.85 + ch * 0.4, 0.5)
 	elif cast_t > 0:
 		sprite.modulate = Color(0.78, 0.9, 1.35)
 	elif poison_t > 0:
@@ -296,7 +330,7 @@ func _update_slash() -> void:
 		slash_sprite.play("slash", true, attack_dur) # взмах укладывается ровно в удар
 	var w := weapon()
 	var progress: float = clampf(1.0 - attack_t / maxf(attack_dur, 0.01), 0.0, 1.0)
-	var reach := float(w["reach"])
+	var reach := _atk_reach
 	slash_sprite.visible = true
 	if down_attack:
 		# взмах под героем, повёрнут вниз
@@ -306,16 +340,106 @@ func _update_slash() -> void:
 		slash_sprite.position = Vector2((reach * 0.6) * facing, -50)
 		slash_sprite.rotation = facing * (-0.15 + progress * 0.35)
 	slash_sprite.flip_h = facing < 0
-	slash_sprite.scale = Vector2.ONE * (float(w["height"]) / 58.0)
+	slash_sprite.scale = Vector2.ONE * (_atk_height / 58.0)
 	var c: Color = w["color"]
+	if _atk_finisher or (_atk_style == "charge" and _atk_dmg_mul > 1.4):
+		c = c.lerp(Color(1.6, 1.3, 0.7), 0.5) # добивание/заряд — золотистая вспышка
 	slash_sprite.modulate = Color(c.r, c.g, c.b, 1.0 - progress * 0.3)
+
+# Нажата атака: двуручник копит заряд (зажми [J]), остальное бьёт сразу.
+func _attack_pressed() -> void:
+	if attack_t > 0.0 or cast_t > 0.0:
+		return
+	var style := str(weapon().get("style", "combo"))
+	var down := not is_on_floor() and Input.is_action_pressed("move_down")
+	if style == "charge" and not down:
+		charging = true
+		charge_t = 0.0
+		Sfx.play("swing", -7.0) # тихий «занос» начала заряда
+		return
+	begin_attack(style, down, 0.0)
+
+func _release_charge() -> void:
+	if not charging:
+		return
+	charging = false
+	begin_attack("charge", false, clampf(charge_t / _charge_time(), 0.0, 1.0))
+
+func _charge_time() -> float:
+	return float(weapon().get("charge_time", 0.7))
+
+# Запуск взмаха: параметры стиля считаются ОДИН раз и кэшируются в _atk_*,
+# чтобы attack_rect/weapon_damage за кадр читали их без пересчёта.
+func begin_attack(style: String, down: bool, charge_frac: float = 0.0) -> void:
+	var w := weapon()
+	attack_dur = float(w["dur"])
+	_atk_style = style
+	_atk_reach = float(w["reach"])
+	_atk_height = float(w["height"])
+	_atk_dmg_mul = 1.0
+	_atk_kb_mul = 1.0
+	_atk_lunge = 0.0
+	_atk_finisher = false
+	down_attack = down
+	match style:
+		"combo":
+			combo_step = (combo_step % 3) + 1 if combo_t > 0.0 else 1
+			combo_t = float(w.get("combo_window", 0.6)) + attack_dur
+			if combo_step >= 3: # каждый 3-й удар серии — добивание
+				_atk_finisher = true
+				_atk_dmg_mul = float(w.get("finisher_dmg", 1.5))
+				_atk_kb_mul = float(w.get("finisher_kb", 1.8))
+				_atk_reach *= float(w.get("finisher_reach", 1.3))
+				_atk_height *= 1.2
+				if not down:
+					_atk_lunge = 180.0 # шаг вперёд на добивании
+		"thrust":
+			if not down:
+				_atk_lunge = float(w.get("lunge", 240.0)) # рывок-выпад копья
+		"charge":
+			attack_dur = float(w["dur"]) * (1.0 + charge_frac * 0.3)
+			_atk_dmg_mul = lerpf(1.0, float(w.get("charge_dmg", 2.2)), charge_frac)
+			_atk_kb_mul = lerpf(1.0, float(w.get("charge_kb", 1.9)), charge_frac)
+			_atk_reach *= lerpf(1.0, float(w.get("charge_reach", 1.3)), charge_frac)
+			_atk_height *= lerpf(1.0, 1.35, charge_frac)
+			if not down and charge_frac > 0.5:
+				_atk_lunge = 120.0 * charge_frac
+			if charge_frac > 0.6:
+				CombatFX.impact(0.04, 4.0 + charge_frac * 4.0) # вес заряженного удара
+		"flurry":
+			pass # 2 пульса задаёт attack_pulse(); бэкстаб считает Main
+	attack_t = attack_dur
+	attack_started = true
+	attack_id += 1
+	Sfx.play("swing")
+
+# Точка входа для тестов/отладки: взмах вперёд текущим оружием.
+func dev_attack(charge_frac: float = 1.0) -> void:
+	begin_attack(str(weapon().get("style", "combo")), false, charge_frac)
+
+# Индекс активного «пульса» хитбокса в текущем взмахе (-1 — хитбокс не живёт).
+# Шквал кинжалов бьёт двумя пульсами, остальные — одним размашистым окном.
+func attack_pulse() -> int:
+	if attack_t <= 0.0:
+		return -1
+	var prog := clampf(1.0 - attack_t / maxf(attack_dur, 0.01), 0.0, 1.0)
+	if _atk_style == "flurry":
+		if prog >= 0.08 and prog < 0.34:
+			return 0
+		if prog >= 0.46 and prog < 0.72:
+			return 1
+		return -1
+	return 0 if prog >= 0.12 and prog < 0.62 else -1
+
+# Множитель бэкстаба текущего взмаха (только кинжалы), иначе 1.0.
+func attack_backstab_mul() -> float:
+	return float(weapon().get("backstab", 1.0)) if _atk_style == "flurry" else 1.0
 
 func attack_rect() -> Rect2:
 	if attack_t <= 0:
 		return Rect2()
-	var w := weapon()
-	var reach := float(w["reach"])
-	var height := float(w["height"])
+	var reach := _atk_reach
+	var height := _atk_height
 	if down_attack:
 		# удар вниз (pogo): хитбокс уходит под героя
 		return Rect2(global_position.x - 28, global_position.y - 6, 56, reach * 0.6 + 30)
@@ -376,11 +500,17 @@ func _double_jump_puff() -> void:
 # уровня (weapon_mods). Через этот метод считаются урон, дальность и длительность
 # взмаха — поэтому усиление «заточка/лёгкая хватка/длинный хват» работает везде.
 func weapon() -> Dictionary:
+	# кэш пересобирается только при смене оружия или его усилении: за кадр атаки
+	# weapon() зовётся несколько раз (урон/отбрасывание/хитбокс/слэш) — без аллокаций
+	if _weapon_cache_key == weapon_id and not _weapon_cache.is_empty():
+		return _weapon_cache
 	var base: Dictionary = WeaponDB.get_weapon(weapon_id).duplicate()
 	var m: Dictionary = weapon_mods.get(weapon_id, {})
 	base["dmg"] = float(base["dmg"]) * float(m.get("dmg_mul", 1.0))
 	base["dur"] = float(base["dur"]) * float(m.get("dur_mul", 1.0))
 	base["reach"] = float(base["reach"]) + float(m.get("reach_add", 0.0))
+	_weapon_cache = base
+	_weapon_cache_key = weapon_id
 	return base
 
 # Усилить ИМЕННО то оружие, что герой держит сейчас (выбор дара в конце уровня).
@@ -391,12 +521,13 @@ func upgrade_weapon(kind: String) -> void:
 		"swift": m["dur_mul"] = float(m.get("dur_mul", 1.0)) * 0.82
 		"reach": m["reach_add"] = float(m.get("reach_add", 0.0)) + 22.0
 	weapon_mods[weapon_id] = m
+	_weapon_cache_key = "" # усилили текущее оружие — кэш характеристик устарел
 
 func weapon_damage() -> int:
-	return int(round(float(weapon()["dmg"]) * dmg_mul))
+	return int(round(float(weapon()["dmg"]) * dmg_mul * _atk_dmg_mul))
 
 func weapon_knockback() -> float:
-	return float(weapon()["knockback"])
+	return float(weapon()["knockback"]) * _atk_kb_mul
 
 func set_weapon(id: String) -> void:
 	weapon_id = id
@@ -467,6 +598,11 @@ func reset_run() -> void:
 	petrify_t = 0.0
 	weapon_id = "gladius"
 	weapon_mods = {}
+	_weapon_cache_key = ""
+	combo_step = 0
+	combo_t = 0.0
+	charging = false
+	charge_t = 0.0
 	spell_id = "bolt"
 	known_spells = ["bolt"]
 	skin = "hero"
@@ -500,6 +636,7 @@ func from_save_dict(d: Dictionary) -> void:
 	has_mirror_shield = bool(d.get("has_mirror_shield", false))
 	weapon_id = str(d.get("weapon_id", "gladius"))
 	weapon_mods = (d.get("weapon_mods", {}) as Dictionary).duplicate(true)
+	_weapon_cache_key = "" # загрузка похода — старый кэш характеристик недействителен
 	spell_id = str(d.get("spell_id", "bolt"))
 	known_spells = (d.get("known_spells", ["bolt"]) as Array).duplicate()
 	can_double = bool(d.get("can_double", false))
@@ -522,6 +659,7 @@ func petrify(duration: float) -> void:
 func hurt(amount: int, from_x: float) -> void:
 	if inv_t > 0 or dash_t > 0: # перекат даёт кадры неуязвимости
 		return
+	charging = false # удар сбивает заряд двуручника
 	hp -= amount
 	inv_t = 0.9
 	Sfx.play("player_hurt")

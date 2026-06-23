@@ -111,3 +111,42 @@ static func prop_region(name: String, x: int, y: int, biome_id: int = -1) -> Rec
 		var props: Dictionary = theme.get("props", {})
 		spec = props.get(name, spec)
 	return _spec_region(spec, x, y, 400 + name.hash())
+
+# ============================================================================
+# Рантайм-связка стиля (A): палитра-грейд тайлов + единое освещение.
+# Грейд-рампа и тинт-ambient выводятся из биом-тинта выше, чтобы не дублировать
+# цветовые намерения. Числа подобраны под мягкую унификацию (mid ≈ исходный).
+# ============================================================================
+
+# Сила грейда по биому: сильнее на «переиспользуемом» камне, мягче там, где
+# уже есть выделенный арт (двор/орки) — иначе грейд приглушит их детали.
+const GRADE_STRENGTH := { 11: 0.46, 12: 0.28, 13: 0.30 }
+const GRADE_STRENGTH_DEFAULT := 0.55
+
+# Цвет «амбиента» для CanvasModulate: тёмно-холодный в подземельях, светлый днём.
+const AMBIENT := {
+	9:  Color(0.62, 0.5, 0.42),   # Кузня — тёплый сумрак
+	11: Color(0.66, 0.6, 0.6),    # Предместье — сумерки
+	12: Color(0.95, 0.93, 0.86),  # Двор — солнечный день
+	13: Color(0.7, 0.52, 0.52),   # Орочьи чертоги — красноватый зал
+}
+const AMBIENT_DEFAULT := Color(0.55, 0.57, 0.66)
+
+static func grade_strength(biome_id: int) -> float:
+	return float(GRADE_STRENGTH.get(biome_id, GRADE_STRENGTH_DEFAULT))
+
+static func ambient(biome_id: int) -> Color:
+	return AMBIENT.get(biome_id, AMBIENT_DEFAULT)
+
+# 3-стоп рампа грейда из биом-тинта: mid — биом-каст на средней яркости,
+# тень уведена в холод, света — в тепло (hue-shift).
+static func grade_ramp(biome_id: int) -> Dictionary:
+	var c: Color = style_for(biome_id)["tint"]
+	var base := Color(clampf(c.r, 0.05, 1.0), clampf(c.g, 0.05, 1.0), clampf(c.b, 0.05, 1.0))
+	var lum := maxf(0.001, base.r * 0.299 + base.g * 0.587 + base.b * 0.114)
+	var mid := (base * (0.52 / lum)).clamp()
+	var cool := Color(0.13, 0.15, 0.27) # общий холодный амбиент теней
+	var warm := Color(1.0, 0.94, 0.8)   # общий тёплый свет
+	var shadow := (mid * 0.42).lerp(cool, 0.55)
+	var high := (mid * 1.7).clamp().lerp(warm, 0.45)
+	return { "shadow": shadow, "mid": mid, "high": high }

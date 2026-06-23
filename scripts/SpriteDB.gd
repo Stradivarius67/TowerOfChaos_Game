@@ -14,6 +14,10 @@ extends RefCounted
 const TextureLoader = preload("res://scripts/TextureLoader.gd")
 const SheetAnim = preload("res://scripts/SheetAnim.gd")
 
+# Кэш метаданных листов (png_path -> сырой JSON или {}). Читаем файл один раз,
+# а не на каждый спавн: иначе каждый враг делал лишний file_exists-syscall.
+static var _meta_cache: Dictionary = {}
+
 # --- Листы: путь + сетка ----------------------------------------------------
 const SHEETS := {
 	"hero":    { "path": "res://assets/sprites/hero-spritesheet.png",    "cols": 8, "rows": 8 },
@@ -208,21 +212,28 @@ static func make(actor_id: String, height_mult := 1.0) -> Sprite2D:
 	return anim
 
 static func _merge_sheet_metadata(sheet: Dictionary) -> Dictionary:
+	var png_path := str(sheet["path"])
+	if not _meta_cache.has(png_path):
+		_meta_cache[png_path] = _load_sheet_metadata(png_path)
+	var meta: Dictionary = _meta_cache[png_path]
+	if meta.is_empty():
+		return sheet # метаданных нет — лист отдаётся как есть (make() его только читает)
 	var out := sheet.duplicate(true)
-	var png_path := str(out["path"])
-	var meta_path := png_path.substr(0, png_path.rfind(".")) + ".json"
-	if not FileAccess.file_exists(meta_path):
-		return out
-	var parsed = JSON.parse_string(FileAccess.get_file_as_string(meta_path))
-	if typeof(parsed) != TYPE_DICTIONARY:
-		push_warning("SpriteDB: bad sprite metadata %s" % meta_path)
-		return out
-	var meta: Dictionary = parsed
 	out["cols"] = int(meta.get("cols", out["cols"]))
 	out["rows"] = int(meta.get("rows", out["rows"]))
 	var anchor_meta: Dictionary = meta.get("anchor", {})
 	out["anchor"] = Vector2(float(anchor_meta.get("x", 0.0)), float(anchor_meta.get("y", 0.0)))
 	return out
+
+static func _load_sheet_metadata(png_path: String) -> Dictionary:
+	var meta_path := png_path.substr(0, png_path.rfind(".")) + ".json"
+	if not FileAccess.file_exists(meta_path):
+		return {}
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(meta_path))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		push_warning("SpriteDB: bad sprite metadata %s" % meta_path)
+		return {}
+	return parsed
 
 static func _placeholder() -> Texture2D:
 	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)

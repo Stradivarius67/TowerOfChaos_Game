@@ -92,6 +92,18 @@ func _run() -> void:
 		for i in range(6):
 			await process_frame
 
+	# SHOT_MELEE=<weapon> — кадр середины взмаха заданным оружием (проверка мувсет-арта)
+	var melee_w := OS.get_environment("SHOT_MELEE")
+	if melee_w != "":
+		main.player.set_weapon(melee_w)
+		main.player.begin_attack(str(main.player.weapon().get("style", "combo")), false, 1.0)
+		var hsp = main.player.sprite
+		hsp.play("attack", true, main.player.attack_dur)
+		hsp.anim_time = main.player.attack_dur * 0.5 # середина взмаха
+		main.player.attack_t = main.player.attack_dur * 0.5
+		main.player._update_sprite(0.0)
+		await process_frame
+
 	var img: Image = root.get_viewport().get_texture().get_image()
 	var out := ProjectSettings.globalize_path("res://") + "../shot_stage%d.png" % stage
 	img.save_png(out.replace("stage-1", "menu"))

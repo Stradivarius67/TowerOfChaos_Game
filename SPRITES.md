@@ -96,6 +96,20 @@ python3 tools/gen_new_animation_sheets.py
 `orc-samurai-animation-preview.gif`, `hero-orc-ronin-animation-preview.gif`,
 `tentacle-legionary-animation-preview.gif`, `story-npcs-animation-preview.gif`.
 
+## GPT art pass для оружия
+
+Одобренные high-resolution master strips лежат в
+`assets/source/gpt-art-pass/`. Команда
+
+```bash
+python3 tools/apply_gpt_art_pass.py
+```
+
+нормализует их в фиксированные игровые ячейки: один масштаб на весь мувсет,
+нижний центральный якорь, защитная рамка и очистка фрагментов соседнего кадра.
+`gen_weapon_animation_sheets.py` автоматически применяет этот pass последним,
+поэтому повторная процедурная сборка не затирает финальный attack-art.
+
 ## Проверка результата
 
 ```bash

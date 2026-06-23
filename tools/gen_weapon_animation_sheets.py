@@ -107,12 +107,12 @@ def draw_greatsword(draw, anchor, angle=-0.42, scale=1.0):
     hilt(draw, (grip[0] - dx * 16 * scale, grip[1] - dy * 16 * scale), angle, 34 * scale, w["red"], w["gold"])
 
 
-def draw_spear(draw, anchor, angle=-0.18, scale=1.0):
+def draw_spear(draw, anchor, angle=-0.18, scale=1.0, reach=1.0):
     w = WEAPONS["spear"]
     dx, dy = math.cos(angle), math.sin(angle)
     butt = (anchor[0] - dx * 82 * scale, anchor[1] - dy * 82 * scale)
-    head_base = (anchor[0] + dx * 86 * scale, anchor[1] + dy * 86 * scale)
-    tip = (anchor[0] + dx * 126 * scale, anchor[1] + dy * 126 * scale)
+    head_base = (anchor[0] + dx * 86 * scale * reach, anchor[1] + dy * 86 * scale * reach)
+    tip = (anchor[0] + dx * 126 * scale * reach, anchor[1] + dy * 126 * scale * reach)
     line(draw, butt, head_base, w["wood"], int(7 * scale))
     line(draw, butt, head_base, (173, 114, 49, 255), max(1, int(2 * scale)))
     blade(draw, head_base, tip, 10 * scale, w["color"], w["edge"], w["gold"])
@@ -130,6 +130,70 @@ def draw_gladius_like_dagger(draw, anchor, angle, scale, w):
     tip = (anchor[0] + dx * 48 * scale, anchor[1] + dy * 48 * scale)
     blade(draw, anchor, tip, 6 * scale, w["color"], w["edge"], w["gold"])
     hilt(draw, (anchor[0] - dx * 7 * scale, anchor[1] - dy * 7 * scale), angle, 14 * scale, w["red"], w["gold"])
+
+
+def draw_one_dagger(draw, anchor, angle, scale):
+    draw_gladius_like_dagger(draw, anchor, angle, scale, WEAPONS["daggers"])
+
+
+def _ease(t):
+    return t * t * (3.0 - 2.0 * t)  # smoothstep — плавный разгон/торможение взмаха
+
+
+def streak(draw, p0, p1, fill, width):
+    draw.line([p0, p1], fill=fill, width=width)
+
+
+def arc_trail(draw, center, radius, a0, a1, fill, width=4, steps=12):
+    # дуга-след взмаха; после GaussianBlur мягко светится за клинком
+    prev = None
+    for i in range(steps + 1):
+        a = a0 + (a1 - a0) * i / steps
+        pt = (center[0] + math.cos(a) * radius, center[1] + math.sin(a) * radius)
+        if prev is not None:
+            draw.line([prev, pt], fill=fill, width=width)
+        prev = pt
+
+
+# Анимация атаки под мувсет конкретного оружия (ряд 3, кадры 0..5, лицом вправо).
+# Тело героя общее (рисованный арт), поэтому движение «продаёт» само оружие + след.
+def draw_attack(draw, weapon, col):
+    p = col / 5.0
+    if weapon == "gladius":
+        # серия-слэш: клинок идёт сверху вниз-вперёд (база уже даёт белую дугу-крест)
+        a = -1.3 + _ease(p) * 1.6
+        hand = (116 + _ease(p) * 10, 132 + _ease(p) * 5)
+        draw_gladius(draw, hand, a, 0.66)
+    elif weapon == "spear":
+        # выпад: замах назад (0-1) → рывок вперёд с выносом и удлинением (2-4) → возврат (5)
+        if col <= 1:
+            reach, off = 0.55 + col * 0.12, -12 + col * 4
+        elif col <= 4:
+            reach, off = 0.96 + (col - 2) * 0.12, 4 + (col - 2) * 12
+        else:
+            reach, off = 1.05, 24
+        hand = (116 + off, 128)
+        if col >= 2:  # след выноса древка
+            tip_x = hand[0] + 126 * 0.72 * reach
+            streak(draw, (hand[0] + 28, 126), (tip_x - 8, 126), (255, 240, 170, 80), 6)
+        draw_spear(draw, hand, -0.04, 0.72, reach)
+    elif weapon == "greatsword":
+        # тяжёлый разруб: из-за головы (0-1) широкой дугой вниз (2-5), клинок крупнее в середине
+        a = -1.55 + _ease(p) * 2.15
+        scale = 0.70 + 0.08 * math.sin(p * math.pi)
+        hand = (110 + _ease(p) * 16, 128)
+        arc_trail(draw, hand, 120 * scale * 0.92, -1.55, a, (255, 224, 150, 85), 8)
+        draw_greatsword(draw, hand, a, scale)
+    elif weapon == "daggers":
+        # шквал: кадры чередуют ведущий кинжал — быстрые перекрёстные удары
+        if col % 2 == 0:
+            draw_one_dagger(draw, (134, 130), -0.16, 0.74)
+            draw_one_dagger(draw, (106, 138), -1.08, 0.70)
+            streak(draw, (124, 124), (178, 140), (220, 255, 210, 85), 4)
+        else:
+            draw_one_dagger(draw, (134, 138), -0.04, 0.74)
+            draw_one_dagger(draw, (108, 128), -0.92, 0.70)
+            streak(draw, (124, 142), (178, 126), (220, 255, 210, 85), 4)
 
 
 def weapon_pose(row, col, weapon):
@@ -158,10 +222,13 @@ def weapon_pose(row, col, weapon):
 
 
 def draw_weapon(draw, weapon, row, col):
+    if row == 3:  # ряд атаки — анимация под мувсет оружия (серия/выпад/разруб/шквал)
+        draw_attack(draw, weapon, col)
+        return
     anchor, angle, scale = weapon_pose(row, col, weapon)
     if weapon == "gladius":
-        # The original sheet already has a gladius; make it a bit richer in attack/cast frames.
-        if row in (3, 4, 7):
+        # базовый лист уже держит гладиус; добавляем его в кадрах каста/рывка
+        if row in (4, 7):
             draw_gladius(draw, anchor, angle, scale)
     elif weapon == "spear":
         draw_spear(draw, anchor, angle, scale)
@@ -224,6 +291,12 @@ def normalize_weapon_icons(src_path):
 
 def main():
     make_hero_weapon_sheets()
+    # Approved GPT masters replace only the attack row after the deterministic
+    # base/weapon pass, so rerunning this generator cannot erase final art.
+    gpt_source = ROOT / "assets" / "source" / "gpt-art-pass"
+    if gpt_source.exists():
+        from apply_gpt_art_pass import apply_weapon_attacks
+        apply_weapon_attacks()
     src = Path("/private/tmp/weapon-icons-alpha.png")
     if src.exists():
         normalize_weapon_icons(src)

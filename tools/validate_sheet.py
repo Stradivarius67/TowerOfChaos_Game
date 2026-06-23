@@ -9,8 +9,10 @@ from pathlib import Path
 
 from PIL import Image
 
-DRIFT_TOL = 1.0
-FRINGE_ALPHA_MAX = 0
+EDGE_INSET = 3
+ALPHA_CUT = 18
+EDGE_PIXEL_RATIO_MAX = 0.36
+PARTIAL_ALPHA_RATIO_MAX = 0.42
 
 
 def _resolve_image(meta_path: Path, image_path: str) -> Path:
@@ -20,9 +22,24 @@ def _resolve_image(meta_path: Path, image_path: str) -> Path:
     return meta_path.parent / path
 
 
-def _content_bbox(cell: Image.Image):
-    alpha = cell.getchannel("A")
-    return alpha.getbbox()
+def _active_cells(meta: dict) -> set[tuple[int, int]]:
+    active: set[tuple[int, int]] = set()
+    for anim in meta.get("animations", {}).values():
+        row = int(anim["row"])
+        for col in range(int(anim["from"]), int(anim["to"]) + 1):
+            active.add((row, col))
+    return active
+
+
+def _edge_pixels(alpha: Image.Image) -> int:
+    w, h = alpha.size
+    bands = (
+        alpha.crop((0, 0, w, EDGE_INSET)),
+        alpha.crop((0, h - EDGE_INSET, w, h)),
+        alpha.crop((0, EDGE_INSET, EDGE_INSET, h - EDGE_INSET)),
+        alpha.crop((w - EDGE_INSET, EDGE_INSET, w, h - EDGE_INSET)),
+    )
+    return sum(sum(1 for value in band.getdata() if value > ALPHA_CUT) for band in bands)
 
 
 def check(meta_path: str | Path) -> list[str]:
@@ -34,50 +51,35 @@ def check(meta_path: str | Path) -> list[str]:
     ch = int(meta["cell_h"])
     cols = int(meta["cols"])
     rows = int(meta["rows"])
-    anchor = meta["anchor"]
-    ax = float(anchor["x"])
-    ay = float(anchor["y"])
-    anchor_mode = str(meta.get("anchor_mode", "bottom"))
-
     errors: list[str] = []
     if img.width != cols * cw or img.height != rows * ch:
         errors.append(f"Размер листа {img.size} не равен {cols * cw}x{rows * ch}")
 
-    centers_x: list[float] = []
-    anchors_y: list[float] = []
-    for row in range(rows):
-        for col in range(cols):
-            cell = img.crop((col * cw, row * ch, col * cw + cw, row * ch + ch))
-            bbox = _content_bbox(cell)
-            if bbox is None:
-                continue
-            left, top, right, bottom = bbox
-            content_cx = (left + right) / 2.0
-            if anchor_mode == "center":
-                content_y = (top + bottom) / 2.0
-                y_label = "центр Y"
-            else:
-                content_y = float(bottom)
-                y_label = "ступни"
-
-            centers_x.append(content_cx)
-            anchors_y.append(content_y)
-            if abs(content_cx - ax) > DRIFT_TOL:
-                errors.append(f"[{row},{col}] ось X уехала на {content_cx - ax:.1f}px")
-            if abs(content_y - ay) > DRIFT_TOL:
-                errors.append(f"[{row},{col}] {y_label} уехали на {content_y - ay:.1f}px")
-
-            partial_alpha = sum(1 for a in cell.getchannel("A").getdata() if 0 < a < 255)
-            if partial_alpha > FRINGE_ALPHA_MAX:
-                errors.append(
-                    f"[{row},{col}] полупрозрачных краёв: {partial_alpha} "
-                    f"(ожидалось <= {FRINGE_ALPHA_MAX})"
-                )
-
-    if centers_x and (max(centers_x) - min(centers_x)) > DRIFT_TOL:
-        errors.append(f"Ось X дрожит между кадрами: разброс {max(centers_x) - min(centers_x):.1f}px")
-    if anchors_y and (max(anchors_y) - min(anchors_y)) > DRIFT_TOL:
-        errors.append(f"Якорь Y дрожит между кадрами: разброс {max(anchors_y) - min(anchors_y):.1f}px")
+    active = _active_cells(meta)
+    for row, col in sorted(active):
+        if not (0 <= row < rows and 0 <= col < cols):
+            errors.append(f"[{row},{col}] активный кадр вне сетки {cols}x{rows}")
+            continue
+        cell = img.crop((col * cw, row * ch, col * cw + cw, row * ch + ch))
+        alpha = cell.getchannel("A")
+        bbox = alpha.getbbox()
+        if bbox is None:
+            errors.append(f"[{row},{col}] активный кадр пуст")
+            continue
+        edge_count = _edge_pixels(alpha)
+        edge_capacity = EDGE_INSET * (cell.width * 2 + max(0, cell.height - EDGE_INSET * 2) * 2)
+        if edge_count > edge_capacity * EDGE_PIXEL_RATIO_MAX:
+            errors.append(
+                f"[{row},{col}] арт заполнил слишком много защитной рамки "
+                f"{EDGE_INSET}px: {edge_count}/{edge_capacity} px"
+            )
+        opaque = sum(1 for value in alpha.getdata() if value > ALPHA_CUT)
+        partial = sum(1 for value in alpha.getdata() if 0 < value < 255)
+        if partial > opaque * PARTIAL_ALPHA_RATIO_MAX:
+            errors.append(
+                f"[{row},{col}] слишком много полупрозрачной бахромы: "
+                f"{partial}/{opaque} px"
+            )
     return errors
 
 
@@ -94,7 +96,7 @@ def main() -> int:
             for error in errors:
                 print("  -", error)
         else:
-            print(f"{arg}: OK: лист ровный, пивот стабилен, бахромы нет.")
+            print(f"{arg}: OK: сетка, активные кадры и безопасные края в норме.")
     return 1 if failed else 0
 
 

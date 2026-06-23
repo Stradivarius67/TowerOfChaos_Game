@@ -25,6 +25,9 @@ const AbilityManager = preload("res://scripts/AbilityManager.gd")
 const MapManager = preload("res://scripts/MapManager.gd")
 const MapView = preload("res://scripts/MapView.gd")
 const SaveManager = preload("res://scripts/SaveManager.gd")
+const TileDB = preload("res://scripts/TileDB.gd")
+const ParallaxBackdrop = preload("res://scripts/ParallaxBackdrop.gd")
+const VIGNETTE_SHADER = preload("res://assets/shaders/vignette.gdshader")
 const LoreDB = preload("res://scripts/LoreDB.gd")
 const LoreJournal = preload("res://scripts/LoreJournal.gd")
 const LoreObject = preload("res://scripts/LoreObject.gd")
@@ -114,6 +117,7 @@ var music: AudioStreamPlayer
 var ui_layer: CanvasLayer
 var minimap: Control    # угловая мини-карта (Задача 1)
 var map_screen: Control # полноэкранная карта по [TAB]/[M]
+var parallax: Node      # нарисованные parallax-задники (B.7)
 var stage_index := 0
 var spells: Array = [] # нетипизированный: erase обязан работать и для убитых снарядов
 var venoms: Array = []
@@ -135,6 +139,11 @@ var pending_elder_choice := false
 var in_special := false  # внутри спец-локации (орочья пагода) вне current_stages
 var run_active := false  # идёт поход (для авто-сейва между стадиями, Задача 5)
 var defeated_bosses: Dictionary = {} # kind -> true, переживает сейв
+# Ближний бой бьёт «активным окном» взмаха: дедупликация попаданий по
+# (attack_id+pulse), чтобы цель получала удар раз за пульс (а не каждый кадр).
+var _melee_token := -1          # attack_id*8+pulse текущей зоны попаданий
+var _melee_hit: Dictionary = {} # instance_id целей, уже задетых этим пульсом
+var _melee_pogo_id := -1        # № взмаха, в котором уже сработал отскок (pogo)
 
 func _ready() -> void:
 	Settings.load_cfg()
@@ -289,9 +298,19 @@ func apply_settings() -> void:
 	var cam := player.get_node_or_null("Camera") as Camera2D
 	if cam:
 		cam.zoom = Vector2(Settings.fov, Settings.fov)
-	if canvas_mod:
-		var b := Settings.brightness
+	_apply_ambient()
+
+# Амбиент-свет (CanvasModulate) по биому × яркость: тёмно-холодно в подземельях,
+# светло днём во дворе. Реальный свет факелов/героя добавляется поверх.
+func _apply_ambient() -> void:
+	if not canvas_mod:
+		return
+	var b := Settings.brightness
+	if level.is_empty():
 		canvas_mod.color = Color(b, b, b)
+		return
+	var amb := TileDB.ambient(int(level.get("biome", 0)))
+	canvas_mod.color = Color(amb.r * b, amb.g * b, amb.b * b)
 
 func _kill_enemy(enemy: CharacterBody2D) -> void:
 	enemies.erase(enemy)
@@ -340,6 +359,16 @@ func _setup_player_and_ui() -> void:
 	player.add_child(cam)
 	cam.make_current()
 
+	# мягкий свет на герое — читаемость в тёмных биомах + единая модель света
+	var hero_light := PointLight2D.new()
+	hero_light.texture = LevelView._light_texture()
+	hero_light.color = Color(1.0, 0.96, 0.86)
+	hero_light.energy = 0.95
+	hero_light.texture_scale = 1.6
+	hero_light.blend_mode = Light2D.BLEND_MODE_ADD
+	hero_light.position = Vector2(0, -24)
+	player.add_child(hero_light)
+
 	# централизованные хитстоп/тряска — узел-синглтон, тряску вешаем на камеру
 	add_child(CombatFX.new())
 	CombatFX.set_camera(cam)
@@ -347,8 +376,21 @@ func _setup_player_and_ui() -> void:
 	add_child(MapManager.new())     # карта текущего уровня (Задача 1)
 	add_child(LoreJournal.new())    # журнал лора + флаги истории (Задача 4)
 
+	parallax = ParallaxBackdrop.new() # фоновые parallax-задники (B.7), свои CanvasLayer -5/-4
+	add_child(parallax)
+
 	ui_layer = CanvasLayer.new()
 	add_child(ui_layer)
+
+	# виньетка: поверх мира, под HUD — собирает кадр (Задача графики A.7)
+	var vignette := ColorRect.new()
+	vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vmat := ShaderMaterial.new()
+	vmat.shader = VIGNETTE_SHADER
+	vignette.material = vmat
+	ui_layer.add_child(vignette)
+
 	hud = HUD.new()
 	hud.player = player
 	ui_layer.add_child(hud)
@@ -451,8 +493,10 @@ func _load_stage(index: int, reset_player: bool = false) -> void:
 	var boss_kind := str(stage.get("boss", ""))
 	# достижимость проверяется по тому, что герой умеет ПРЯМО СЕЙЧАС: до свитка
 	# двойного прыжка платформы не должны требовать его (баг «двора» в истории)
+	# difficulty 0..1 по прогрессу похода — ВОЗРАСТАЮЩАЯ плотность врагов (старт редкий)
+	var difficulty := clampf(float(stage_index) / maxf(1.0, float(current_stages.size()) - 2.0), 0.0, 1.0)
 	level = LevelGenerator.generate_tutorial() if is_tutorial else LevelGenerator.generate(
-		randi(), biome, is_arena, boss_kind, player.can_double, player.air_dash)
+		randi(), biome, is_arena, boss_kind, player.can_double, player.air_dash, difficulty)
 
 	level_view = LevelView.new()
 	add_child(level_view)
@@ -543,6 +587,13 @@ func _load_stage(index: int, reset_player: bool = false) -> void:
 	hud.stage_label = "%d/%d  %s" % [stage_index + 1, current_stages.size(), stage["title"]]
 	# на аренах боссов — драматичный трек (смена на входе), на след. стадии вернётся биомный
 	_play_music("sanctum" if is_arena else str(biome_data["song"]))
+	_apply_ambient() # амбиент-свет под биом (тёмный/дневной)
+	if parallax:
+		if str(level.get("background_path", "")) != "":
+			parallax.set_shown(false) # туториал — со своим фоном
+		else:
+			parallax.set_shown(true)
+			parallax.set_biome(int(level.get("biome", 0)))
 	_save_run() # авто-сейв похода на входе в стадию
 
 # Лор-таблички в комнатах + иногда бродячий NPC (Задача 4). Метки идут на карту.
@@ -710,33 +761,49 @@ func _spell_blast(spell: Node2D) -> void:
 func _physics_process(_delta: float) -> void:
 	if not player or level.is_empty():
 		return
-	if player.attack_started:
+	var melee_pulse: int = player.attack_pulse()
+	if melee_pulse >= 0:
+		var token: int = player.attack_id * 8 + melee_pulse
+		if token != _melee_token: # новый пульс взмаха — обнуляем список задетых целей
+			_melee_token = token
+			_melee_hit.clear()
 		var hit: Rect2 = player.attack_rect()
 		var sword_dmg: int = player.weapon_damage()
 		var kb: float = player.weapon_knockback()
+		var backstab: float = player.attack_backstab_mul()
 		var landed := false
 		for enemy in enemies.duplicate():
 			if not is_instance_valid(enemy):
 				continue
-			if hit.intersects(enemy.body_rect()):
-				landed = true
-				if is_instance_valid(enemy) and enemy.has_method("knock"):
-					enemy.knock(player.facing * kb)
-				if enemy.hurt(sword_dmg) and is_instance_valid(enemy):
-					_kill_enemy(enemy)
+			var eid: int = enemy.get_instance_id()
+			if _melee_hit.has(eid) or not hit.intersects(enemy.body_rect()):
+				continue
+			_melee_hit[eid] = true
+			landed = true
+			# бэкстаб кинжалов: удар «в спину» — враг смотрит туда же, куда бьёт герой
+			var dmg := int(round(sword_dmg * backstab)) if backstab > 1.0 and enemy.facing == player.facing else sword_dmg
+			if enemy.has_method("knock"):
+				enemy.knock(player.facing * kb)
+			if enemy.hurt(dmg) and is_instance_valid(enemy):
+				_kill_enemy(enemy)
 		for hazard in hazards.duplicate():
 			if not is_instance_valid(hazard) or not hazard.has_method("hurt") or not hazard.has_method("rect"):
 				continue
-			if hit.intersects(hazard.rect()):
-				landed = true
-				hazard.hurt(sword_dmg)
-		if is_instance_valid(boss) and hit.intersects(boss.body_rect()):
+			var hid: int = hazard.get_instance_id()
+			if _melee_hit.has(hid) or not hit.intersects(hazard.rect()):
+				continue
+			_melee_hit[hid] = true
+			landed = true
+			hazard.hurt(sword_dmg)
+		if is_instance_valid(boss) and not _melee_hit.has(boss.get_instance_id()) and hit.intersects(boss.body_rect()):
+			_melee_hit[boss.get_instance_id()] = true
 			boss.hurt(sword_dmg)
 			landed = true
 		if landed:
 			# хитстоп масштабируем уроном: кинжалы остаются «снаппи», двуручник — весомым
-			CombatFX.impact(clampf(sword_dmg * 0.0016, 0.02, 0.07), 3.5 + kb * 0.008)
-			if player.down_attack: # удар вниз попал — отскок (pogo)
+			CombatFX.impact(clampf(sword_dmg * 0.0016, 0.02, 0.08), 3.5 + kb * 0.008)
+			if player.down_attack and _melee_pogo_id != player.attack_id: # отскок раз за взмах
+				_melee_pogo_id = player.attack_id
 				player.pogo_bounce()
 			if player.lifesteal > 0:
 				player.hp = mini(player.max_hp, player.hp + int(ceil(sword_dmg * player.lifesteal)))
